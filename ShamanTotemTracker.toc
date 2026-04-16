@@ -1,0 +1,18 @@
+## Interface: 120001
+## Title: Shaman Totem Tracker
+## Notes: Track active totems, cooldowns, and group totems for Shaman
+## Notes-koKR: 샤먼 토템 추적기 - 활성 토템, 쿨다운, 그룹 토템 추적
+## Author: Bolero
+## Version: 1.1.0
+## SavedVariables: ShamanTotemTrackerDB
+## IconTexture: Interface\Icons\Spell_Nature_TotemOfWrath
+
+Locales\enUS.lua
+Locales\koKR.lua
+TotemData.lua
+Core.lua
+UI\IconBar.lua
+UI\MinimapButton.lua
+Modules\CooldownTracker.lua
+Modules\Alerts.lua
+Settings.lua
