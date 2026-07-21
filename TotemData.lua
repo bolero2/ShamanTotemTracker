@@ -417,17 +417,31 @@ end
 -- Resolve override spellID (e.g. Earthbind -> Earthgrab when the talent is
 -- selected). Returns the effective spellID that the base is overridden to,
 -- or the original if no override.
+-- Sanity gate for override results. The override APIs are conditionally
+-- secret in Midnight: while Surging Totem's reposition override is live,
+-- following the override mid-combat can hand back a SECRET number, and a
+-- secret spellID poisons every table lookup and comparison downstream
+-- (observed as the whole bar freezing). Only follow an override that is a
+-- clean, plausible, named spell; otherwise keep the original ID.
+local function IsValidSpellID(id)
+    if type(id) ~= "number" then return false end
+    if issecretvalue and issecretvalue(id) then return false end
+    local ok, inRange = pcall(function() return id > 0 and id < 5000000 end)
+    if not ok or not inRange then return false end
+    return GetSpellName(id) ~= nil
+end
+
 local function ResolveOverride(spellID)
     if not spellID then return spellID end
     if FindSpellOverrideByID then
-        local overridden = FindSpellOverrideByID(spellID)
-        if overridden and overridden ~= 0 then
+        local ok, overridden = pcall(FindSpellOverrideByID, spellID)
+        if ok and IsValidSpellID(overridden) and overridden ~= spellID then
             return overridden
         end
     end
     if C_Spell and C_Spell.GetOverrideSpell then
-        local overridden = C_Spell.GetOverrideSpell(spellID)
-        if overridden and overridden ~= 0 and overridden ~= spellID then
+        local ok, overridden = pcall(C_Spell.GetOverrideSpell, spellID)
+        if ok and IsValidSpellID(overridden) and overridden ~= spellID then
             return overridden
         end
     end

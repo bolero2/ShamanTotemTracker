@@ -217,9 +217,18 @@ STT.QueryTotemSlotRaw = QueryTotemSlotRaw
 -----------------------------------------------------------
 -- Meta helpers
 -----------------------------------------------------------
--- Cooldown estimate honoring spec variants (e.g. Surging Totem 60s Enh /
+-- Cooldown estimate. Primary source is the spell's REAL base cooldown from
+-- the client (static data, not subject to secrecy) - this covers spells the
+-- curated meta knows nothing about (토템 재배치 showed a 17-minute sweep
+-- because the unknown-meta fallback was 999s). The curated meta only steps
+-- in when the API has nothing, honoring spec variants (Surging 60s Enh /
 -- 25s Resto).
 function STT:GetMetaCooldown(spellID)
+    if GetSpellBaseCooldown then
+        local ok, cdMS = pcall(GetSpellBaseCooldown, spellID)
+        local n = ok and tonumber(cdMS) or nil
+        if n and n > 0 then return n / 1000 end
+    end
     local meta = TD:GetMeta(spellID)
     local spec
     local ok, s = pcall(function()
@@ -267,6 +276,7 @@ local function ClearSlot(slot, notify)
     s.occupied, s.spellID = false, nil
     s.estStart, s.estDur = nil, nil
     s.rawStart, s.rawDur, s.rawIcon = nil, nil, nil
+    s.stretch = nil
     -- Only drop the active record if it belongs to THIS slot (the same spell
     -- can occupy two slots, e.g. Healing Stream with two charges).
     local a = prev and STT.activeTotems[prev]
@@ -302,18 +312,26 @@ local function OnTotemUpdate(slot, isEvent)
     local pending = STT._pendingCast
     local pendingFresh = pending and (now - pending.t) < 1.0
 
-    -- Secret world handling depends on WHY we are here:
-    --  * real PLAYER_TOTEM_UPDATE: something changed in this slot - right
-    --    after a totem cast it is a placement, otherwise expire/destroy.
-    --  * bulk resync sweep (no event): nothing is known to have changed, so
-    --    an unreadable slot KEEPS its current state. Without this guard, a
-    --    rescan triggered mid-combat wiped every slot - e.g. casting Surging
-    --    Totem swaps the spell to its reposition version, which fires
-    --    SPELLS_CHANGED, which queued a rescan whose sweep cleared all
-    --    active totems.
+    -- Secret world: in combat the slot reads carry no information at all
+    -- (even empty slots can read unreadable - confirmed live via ghost
+    -- cells on every natural expiry), so classification must come from
+    -- CONTEXT instead:
+    --  * event right after a totem cast          -> placement (bind pending)
+    --  * event on an OCCUPIED slot, no cast      -> expiry/destroy: clear it
+    --    (keeping it alive turned every natural expiry into a ghost cell)
+    --  * event on an EMPTY slot, no cast         -> anonymous placement
+    --    (proc totems like Totem of Wrath landing without a player cast)
+    --  * bulk resync sweep (no event)            -> keep current state
+    --    (a mid-combat rescan must never wipe slots - Surging Totem case)
     if occupied == nil then
         if isEvent then
-            occupied = pendingFresh and true or false
+            if pendingFresh then
+                occupied = true
+            elseif s.occupied then
+                occupied = false
+            else
+                occupied = true
+            end
         else
             return
         end
@@ -376,6 +394,7 @@ local function OnTotemUpdate(slot, isEvent)
         local start = cleanStart or now
         s.estStart, s.estDur = start, dur
         s.exact = (cleanDur ~= nil)
+        s.stretch = nil
 
         if spellID then
             SetSlotActive(slot, spellID, start, dur, cleanDur ~= nil)
@@ -435,6 +454,16 @@ function STT:PurgeExpiredTotems()
                 else
                     s.estDur = (s.estDur or 15) + 5   -- stretch, re-check later
                 end
+            elseif occupied == nil then
+                -- Unreadable: assume still up and re-check, but only for a
+                -- bounded grace - endless stretching turned missed removals
+                -- into immortal ghost cells cycling 5s -> 0s.
+                s.stretch = (s.stretch or 0) + 1
+                if s.stretch <= 4 then
+                    s.estDur = (s.estDur or 15) + 5
+                else
+                    ClearSlot(slot, true)
+                end
             else
                 ClearSlot(slot, true)
             end
@@ -468,17 +497,20 @@ local function ScanProcAuras()
     local found = {}
     for i = 1, 80 do
         local ok, aura = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
-        if not ok or not aura then break end
-        local okN, sid = pcall(function()
-            return aura.name and STT.nameToSpell[aura.name] or nil
-        end)
-        if okN and sid then
-            local idx = TD.spellIndex[sid]
-            local entry = idx and TD.playerTotems[idx]
-            if entry and entry.procOnly then
-                found[sid] = aura
+        if ok and aura == nil then break end    -- true end of the buff list
+        if ok and aura then
+            local okN, sid = pcall(function()
+                return aura.name and STT.nameToSpell[aura.name] or nil
+            end)
+            if okN and sid then
+                local idx = TD.spellIndex[sid]
+                local entry = idx and TD.playerTotems[idx]
+                if entry and entry.procOnly then
+                    found[sid] = aura
+                end
             end
         end
+        -- not ok = secret/erroring aura: skip it, keep scanning the rest
     end
 
     local now = GetTime()

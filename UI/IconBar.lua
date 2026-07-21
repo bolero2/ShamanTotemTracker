@@ -481,6 +481,8 @@ function TB:UpdateActiveStrip()
                 duration = s.estDur,
                 exact = s.exact,
                 rawIcon = s.rawIcon,
+                rawStart = s.rawStart,
+                rawDur = s.rawDur,
             }
             if s.spellID then
                 covered[s.spellID] = true
@@ -497,11 +499,15 @@ function TB:UpdateActiveStrip()
             }
         end
     end
+    -- Defensive comparator: if a secret value ever sneaks into these fields,
+    -- a raw comparison would throw INSIDE table.sort and kill the whole
+    -- update pass every tick (the bar freezes while native countdown numbers
+    -- keep ticking - deceptive). SafeNumber degrades such values to 0.
     table.sort(list, function(a, b)
-        if (a.startTime or 0) ~= (b.startTime or 0) then
-            return (a.startTime or 0) < (b.startTime or 0)
-        end
-        return (a.spellID or 0) < (b.spellID or 0)
+        local sa = STT.SafeNumber(a.startTime) or 0
+        local sb = STT.SafeNumber(b.startTime) or 0
+        if sa ~= sb then return sa < sb end
+        return (STT.SafeNumber(a.spellID) or 0) < (STT.SafeNumber(b.spellID) or 0)
     end)
 
     local size = self.stripSize or (STT.db.iconSize or 42)
@@ -545,10 +551,19 @@ function TB:UpdateActiveStrip()
             end
         end
 
-        if data.startTime and data.duration then
-            c.cooldown:SetCooldown(data.startTime, data.duration)
-        else
-            c.cooldown:Clear()
+        -- Anonymous slots (unknown spell): the raw values can't mislabel
+        -- anything, so feed them verbatim for a server-accurate sweep even
+        -- when they are secret. Named cells use clean engine values.
+        local fed = false
+        if not data.spellID then
+            fed = FeedCooldown(c.cooldown, data.rawStart, data.rawDur)
+        end
+        if not fed then
+            if data.startTime and data.duration then
+                c.cooldown:SetCooldown(data.startTime, data.duration)
+            else
+                c.cooldown:Clear()
+            end
         end
 
         local color = data.spellID and TD:GetElementColor(data.spellID)
