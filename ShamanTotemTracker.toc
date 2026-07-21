@@ -1,0 +1,17 @@
+## Interface: 120007, 120100
+## Title: Shaman Totem Tracker
+## Notes: Active totems, cooldowns and click-to-cast totem bar for Shaman
+## Notes-koKR: 샤먼 토템 추적기 - 활성 토템, 쿨다운, 클릭 시전 토템 바
+## Author: Bolero
+## Version: 2.0.0
+## SavedVariables: ShamanTotemTrackerDB
+## IconTexture: Interface\Icons\Spell_Nature_TotemOfWrath
+
+Locales\enUS.lua
+Locales\koKR.lua
+TotemData.lua
+Core.lua
+UI\IconBar.lua
+UI\MinimapButton.lua
+Modules\Alerts.lua
+Settings.lua
