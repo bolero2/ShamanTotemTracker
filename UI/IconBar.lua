@@ -173,17 +173,28 @@ function TB:Initialize()
     if self.frame then return end
     if not STT.db then return end
 
-    local frame = CreateFrame("Frame", "STTTotemBar", UIParent, "BackdropTemplate")
+    local frame = CreateFrame("Frame", "STTTotemBar", UIParent)
     self.frame = frame
 
-    frame:SetBackdrop({
+    -- The visual background lives on a CHILD frame with no secure
+    -- descendants. The root (ancestor of the secure cast buttons) is FULLY
+    -- protected in combat - even SetWidth is blocked (confirmed live) -
+    -- while protection never propagates downward, so this child's geometry
+    -- stays freely adjustable and the background can keep tracking the
+    -- active strip's width mid-fight.
+    local bg = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    self.bg = bg
+    bg:SetPoint("TOPLEFT")
+    bg:SetSize(120, 60)
+    bg:SetFrameLevel(frame:GetFrameLevel())
+    bg:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
         tile = true, tileSize = 16, edgeSize = 10,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    frame:SetBackdropColor(0.04, 0.04, 0.05, 0.75)
-    frame:SetBackdropBorderColor(0.25, 0.22, 0.20, 0.9)
+    bg:SetBackdropColor(0.04, 0.04, 0.05, 0.75)
+    bg:SetBackdropBorderColor(0.25, 0.22, 0.20, 0.9)
 
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -209,14 +220,15 @@ function TB:Initialize()
     end
     frame:SetScale(STT.db.scale or 1)
 
-    -- Divider between active strip and grid
-    self.divider = frame:CreateTexture(nil, "ARTWORK")
+    -- Divider between active strip and grid (a region of bg so it draws
+    -- above the backdrop and below the cells)
+    self.divider = bg:CreateTexture(nil, "ARTWORK")
     self.divider:SetHeight(1)
     self.divider:SetColorTexture(0.5, 0.42, 0.25, 0.4)
     self.divider:Hide()
 
     -- Shown when the strip is enabled but no totem is down
-    self.emptyText = frame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    self.emptyText = bg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     self.emptyText:SetText(STT.L["NO_ACTIVE"])
     self.emptyText:Hide()
 
@@ -389,6 +401,7 @@ function TB:Rebuild()
     local innerH = topH + math.max(gridH, showActive and 0 or 20)
 
     self.frame:SetSize(innerW + PAD * 2, innerH + PAD * 2)
+    self.bg:SetSize(innerW + PAD * 2, innerH + PAD * 2)
 
     -- Divider
     if showActive then
@@ -578,12 +591,18 @@ function TB:UpdateActiveStrip()
 
     self.emptyText:SetShown(#list == 0)
 
-    -- Widen the frame if the strip outgrows the grid. Width-only changes
-    -- never move the TOPLEFT-anchored secure grid cells, so this is legal
-    -- even in combat.
+    -- Widen the BACKGROUND if the strip outgrows the grid. The bg child is
+    -- never protected, so it may resize even in combat; the root (protected
+    -- ancestor of the secure buttons - SetWidth on it is blocked mid-fight,
+    -- confirmed live) only follows when out of combat. The root merely
+    -- defines the drag hit area, so a combat-time mismatch is harmless.
     local cellsW = #list > 0 and (#list * size + (#list - 1) * spacing) or 0
     local wantW = math.max(self.gridW or 80, cellsW, 80) + PAD * 2
-    if math.abs(self.frame:GetWidth() - wantW) > 0.5 then
+    if math.abs(self.bg:GetWidth() - wantW) > 0.5 then
+        self.bg:SetWidth(wantW)
+    end
+    if not InCombatLockdown()
+        and math.abs(self.frame:GetWidth() - wantW) > 0.5 then
         self.frame:SetWidth(wantW)
     end
 end
@@ -614,19 +633,23 @@ end
 -----------------------------------------------------------
 -- Show / Hide / Toggle
 -----------------------------------------------------------
+-- The container holds secure buttons, so Show/Hide on it is protected in
+-- combat; these are no-ops while locked down.
 function TB:Show()
-    if self.frame then
+    if self.frame and not InCombatLockdown() then
         self.frame:Show()
         self:Update()
     end
 end
 
 function TB:Hide()
-    if self.frame then self.frame:Hide() end
+    if self.frame and not InCombatLockdown() then
+        self.frame:Hide()
+    end
 end
 
 function TB:Toggle()
-    if not self.frame then return end
+    if not self.frame or InCombatLockdown() then return end
     if self.frame:IsShown() then
         self.frame:Hide()
     else

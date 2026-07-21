@@ -99,6 +99,7 @@ L["SOUND_LABEL"] = "알림 소리:"
 L["SND_READY"] = "사용 가능"
 L["SND_EXPIRE"] = "소멸"
 L["SND_WARNING"] = "임박"
+L["BAR_IN_COMBAT"] = "전투 중에는 바 표시를 전환할 수 없습니다."
 
 L["OPT_GENERAL"] = "일반"
 L["OPT_DISPLAY"] = "표시"

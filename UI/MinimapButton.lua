@@ -25,17 +25,38 @@ function MB:Initialize()
     button:SetMovable(true)
 
     -- Icon
+    -- Standard minimap-button geometry (LibDBIcon values): a 17px icon at
+    -- TOPLEFT 7,-6 sits centered inside the gold ring's circle.
     local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(20, 20)
-    icon:SetPoint("CENTER")
-    icon:SetTexture("Interface\\Icons\\Spell_Nature_TotemOfWrath")
+    icon:SetSize(17, 17)
+    icon:SetPoint("TOPLEFT", 7, -6)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    pcall(function()
+        local mask = button:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask",
+            "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        mask:SetAllPoints(icon)
+        icon:AddMaskTexture(mask)
+    end)
+    -- Legacy texture PATHS can fail to load on Midnight clients; query a
+    -- live spell's icon at runtime instead (same mechanism the bar icons
+    -- use, so it is guaranteed to work if the bar works).
+    local tex
+    if C_Spell and C_Spell.GetSpellTexture then
+        local ok, t = pcall(C_Spell.GetSpellTexture, 8143)   -- Tremor Totem
+        if ok then tex = t end
+    end
+    icon:SetTexture(tex or 134400)
     icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     button.icon = icon
 
     -- Border overlay (minimap button style)
+    -- The visible gold ring sits in the TOP-LEFT quadrant of this texture,
+    -- so it must be anchored TOPLEFT (centering it shifts the ring away
+    -- from the icon).
     local border = button:CreateTexture(nil, "OVERLAY")
-    border:SetSize(54, 54)
-    border:SetPoint("CENTER")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     button.border = border
 

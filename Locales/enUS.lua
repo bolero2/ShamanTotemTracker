@@ -99,6 +99,7 @@ L["SOUND_LABEL"] = "Alert sounds:"
 L["SND_READY"] = "Ready"
 L["SND_EXPIRE"] = "Expired"
 L["SND_WARNING"] = "Expiring"
+L["BAR_IN_COMBAT"] = "The bar cannot be toggled during combat."
 
 L["OPT_GENERAL"] = "General"
 L["OPT_DISPLAY"] = "Display"

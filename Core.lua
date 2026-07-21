@@ -629,6 +629,13 @@ end
 function STT:ToggleUI()
     local TB = self.TotemBar
     if not TB or not TB.frame then return end
+    -- The bar frame contains secure buttons, so Show/Hide on it is a
+    -- PROTECTED operation during combat (protection propagates to parents
+    -- - confirmed live via ADDON_ACTION_BLOCKED on SetShown).
+    if InCombatLockdown() then
+        print("|cff00ccff[STT]|r " .. L["BAR_IN_COMBAT"])
+        return
+    end
     self._manualHide = TB.frame:IsShown()
     TB.frame:SetShown(not self._manualHide)
 end
@@ -636,18 +643,39 @@ end
 function STT:ApplyVisibility()
     local TB = self.TotemBar
     if not TB or not TB.frame or not self.db then return end
-    if self._manualHide then
-        TB.frame:Hide()
+    local frame = TB.frame
+    local mode = self.db.visibility or "always"
+
+    if not InCombatLockdown() then
+        -- Combat-driven visibility is delegated to a secure state driver:
+        -- Blizzard's secure code may show/hide protected frames in combat,
+        -- our insecure code may not.
+        if mode == "always" then
+            if frame.sttDriver then
+                pcall(UnregisterStateDriver, frame, "visibility")
+                frame.sttDriver = nil
+            end
+        elseif frame.sttDriver ~= mode then
+            pcall(RegisterStateDriver, frame, "visibility", "[combat] show; hide")
+            frame.sttDriver = mode
+        end
+    else
+        -- In combat we must not touch Show/Hide at all; the state driver
+        -- owns visibility until PLAYER_REGEN_ENABLED re-runs this.
         return
     end
-    local mode = self.db.visibility or "always"
+
+    if self._manualHide then
+        frame:Hide()
+        return
+    end
     local show = true
     if mode == "combat" then
-        show = UnitAffectingCombat("player")
+        show = false   -- out of combat: hidden (the driver shows it in combat)
     elseif mode == "smart" then
-        show = UnitAffectingCombat("player") or next(self.activeTotems) ~= nil
+        show = next(self.activeTotems) ~= nil
     end
-    TB.frame:SetShown(show)
+    frame:SetShown(show)
 end
 
 -----------------------------------------------------------
