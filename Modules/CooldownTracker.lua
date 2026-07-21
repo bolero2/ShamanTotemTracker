@@ -55,12 +55,21 @@ function CT:GetCooldown(spellID)
     if not spellID then return 0, 0 end
     if not C_Spell or not C_Spell.GetSpellCooldown then return 0, 0 end
 
+    -- C_Spell.GetSpellCooldown returns secret-tainted numbers in Midnight.
+    -- All comparisons/arithmetic must happen inside pcall so the taint error
+    -- doesn't kill the OnUpdate loop.
     local info = C_Spell.GetSpellCooldown(spellID)
-    if info and info.startTime and info.duration and info.duration > 1.5 then
-        local remaining = info.startTime + info.duration - GetTime()
-        if remaining > 0 then
-            return remaining, info.duration
+    if not info or not info.startTime or not info.duration then return 0, 0 end
+
+    local ok, remaining, duration = pcall(function()
+        if info.duration > 1.5 then
+            local r = info.startTime + info.duration - GetTime()
+            if r > 0 then
+                return r, info.duration
+            end
         end
-    end
+        return 0, 0
+    end)
+    if ok and remaining then return remaining, duration or 0 end
     return 0, 0
 end
