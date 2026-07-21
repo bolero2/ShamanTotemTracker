@@ -72,7 +72,7 @@ TD.TotemMeta = {
     -- Category 2: Class tree
     [5394]   = { category = 2, cooldown = 30,  duration = 15  },  -- Healing Stream Totem
     [2484]   = { category = 2, cooldown = 30,  duration = 20  },  -- Earthbind Totem
-    [51485]  = { category = 2, cooldown = 30,  duration = 20  },  -- Earthgrab Totem
+    [51485]  = { category = 2, cooldown = 30,  duration = 30  },  -- Earthgrab Totem (30s confirmed live; overridden by learnedDurations anyway)
     [192058] = { category = 2, cooldown = 60,  duration = 2   },  -- Capacitor Totem (2s to detonate)
     [8143]   = { category = 2, cooldown = 60,  duration = 10  },  -- Tremor Totem
     [192077] = { category = 2, cooldown = 120, duration = 15  },  -- Wind Rush Totem

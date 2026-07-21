@@ -65,6 +65,7 @@ local DEFAULTS = {
     manualTotems = {},
     ignoredTotems = {},
     totemHistory = {},
+    learnedDurations = {},       -- [spellID] = last clean-read FULL duration
 
     -- v2
     showActiveRow = true,        -- 4-socket "what is down right now" strip
@@ -277,8 +278,9 @@ local function ClearSlot(slot, notify)
     end
 end
 
--- PLAYER_TOTEM_UPDATE handler: the heart of active-totem tracking.
-local function OnTotemUpdate(slot)
+-- The heart of active-totem tracking. isEvent = true when driven by a real
+-- PLAYER_TOTEM_UPDATE, false for bulk resync sweeps.
+local function OnTotemUpdate(slot, isEvent)
     if not slot or slot < 1 then return end
     STT:EnsureSlotCapacity(slot)
     local s = STT.slots[slot]
@@ -300,11 +302,21 @@ local function OnTotemUpdate(slot)
     local pending = STT._pendingCast
     local pendingFresh = pending and (now - pending.t) < 1.0
 
-    -- Secret world: correlate with the cast we just saw. A totem-slot event
-    -- right after a totem cast is a placement; without a cast it is almost
-    -- always an expire/destroy.
+    -- Secret world handling depends on WHY we are here:
+    --  * real PLAYER_TOTEM_UPDATE: something changed in this slot - right
+    --    after a totem cast it is a placement, otherwise expire/destroy.
+    --  * bulk resync sweep (no event): nothing is known to have changed, so
+    --    an unreadable slot KEEPS its current state. Without this guard, a
+    --    rescan triggered mid-combat wiped every slot - e.g. casting Surging
+    --    Totem swaps the spell to its reposition version, which fires
+    --    SPELLS_CHANGED, which queued a rescan whose sweep cleared all
+    --    active totems.
     if occupied == nil then
-        occupied = pendingFresh and true or false
+        if isEvent then
+            occupied = pendingFresh and true or false
+        else
+            return
+        end
     end
 
     if occupied then
@@ -350,8 +362,17 @@ local function OnTotemUpdate(slot)
         s.occupied = true
         s.spellID = spellID
 
+        -- Learn real durations from clean reads: talents can change them
+        -- (e.g. Earthgrab 30s vs the documented 20s), so an observed value
+        -- beats any static table. Learned values persist per character and
+        -- make combat estimates accurate after one clean placement.
+        if cleanDur and spellID and STT.db and STT.db.learnedDurations then
+            STT.db.learnedDurations[spellID] = cleanDur
+        end
         local meta = spellID and TD:GetMeta(spellID) or nil
-        local dur = cleanDur or (meta and meta.duration) or 15
+        local learned = spellID and STT.db and STT.db.learnedDurations
+            and STT.db.learnedDurations[spellID]
+        local dur = cleanDur or learned or (meta and meta.duration) or 15
         local start = cleanStart or now
         s.estStart, s.estDur = start, dur
         s.exact = (cleanDur ~= nil)
@@ -376,15 +397,16 @@ local function ProbeHigherSlots()
         local cleanDur = STT.SafeNumber(rawDur)
         if occupied == true or (cleanDur and cleanDur > 0) then
             STT:EnsureSlotCapacity(slot)
-            OnTotemUpdate(slot)
+            OnTotemUpdate(slot, false)
         end
     end
 end
 
--- Full resync of every slot (login, zone-in, /stt scan).
+-- Full resync of every slot (login, zone-in, /stt scan). A sweep, not an
+-- event: unreadable slots keep their current state.
 function STT:ScanActiveTotems()
     for slot = 1, self.maxSlots do
-        OnTotemUpdate(slot)
+        OnTotemUpdate(slot, false)
     end
     ProbeHigherSlots()
 end
@@ -465,7 +487,9 @@ local function ScanProcAuras()
             local dur = STT.SafeNumber(aura.duration)
             local expire = STT.SafeNumber(aura.expirationTime)
             local meta = TD:GetMeta(sid)
-            local d = dur or (meta and meta.duration) or 15
+            local d = dur
+                or (STT.db.learnedDurations and STT.db.learnedDurations[sid])
+                or (meta and meta.duration) or 15
             local start = (dur and expire) and (expire - dur) or now
             SetSlotActive(nil, sid, start, d, dur ~= nil)
             local a = STT.activeTotems[sid]
@@ -495,7 +519,10 @@ end
 -----------------------------------------------------------
 function STT:GetActiveTotemBySpell(spellID)
     if not spellID then return nil end
-    return self.activeTotems[CanonicalSpellID(spellID)]
+    -- Direct key first: resilient against canonical-ID flips caused by
+    -- temporary combat overrides (e.g. Surging Totem's reposition swap).
+    return self.activeTotems[spellID]
+        or self.activeTotems[CanonicalSpellID(spellID)]
 end
 
 -- Remaining time of an active totem as a CLEAN number (exact when reads were
@@ -645,6 +672,26 @@ local function RescanAll()
     SafeCall("Rescan", function()
         TD:ScanSpellbook()
         STT:RebuildNameMap()
+
+        -- Temporary combat overrides (Surging Totem's cast swaps the spell
+        -- to a same-named reposition version) can change an entry's resolved
+        -- canonical spellID between scans. Migrate live records so active
+        -- state survives the identity flip.
+        for sid, data in pairs(STT.activeTotems) do
+            local idx = TD.spellIndex and TD.spellIndex[sid]
+            local canonical = idx and TD.playerTotems[idx]
+                and TD.playerTotems[idx].spellID or sid
+            if canonical ~= sid and not STT.activeTotems[canonical] then
+                data.spellID = canonical
+                STT.activeTotems[canonical] = data
+                STT.activeTotems[sid] = nil
+                if data.slot and STT.slots[data.slot]
+                    and STT.slots[data.slot].spellID == sid then
+                    STT.slots[data.slot].spellID = canonical
+                end
+            end
+        end
+
         if STT.TotemBar then STT.TotemBar:Rebuild() end
         STT:ScanActiveTotems()
     end)
@@ -853,9 +900,12 @@ CoreFrame:SetScript("OnEvent", function(self, event, ...)
                 -- readable slot (deep-secret world), the L3 estimate still
                 -- shows the totem as active for its documented duration.
                 local meta = TD:GetMeta(canonical)
-                if meta and meta.duration and meta.duration > 0 then
+                local optDur = (STT.db.learnedDurations
+                    and STT.db.learnedDurations[canonical])
+                    or (meta and meta.duration)
+                if optDur and optDur > 0 then
                     if not STT.activeTotems[canonical] then
-                        SetSlotActive(nil, canonical, GetTime(), meta.duration, false)
+                        SetSlotActive(nil, canonical, GetTime(), optDur, false)
                     end
                 end
                 STT:UpdateUI()
@@ -873,7 +923,7 @@ CoreFrame:SetScript("OnEvent", function(self, event, ...)
         if STT.db then
             local n = STT.SafeNumber(slot)   -- secret-proof slot read
             if n then
-                OnTotemUpdate(n)
+                OnTotemUpdate(n, true)
                 ProbeHigherSlots()
             else
                 STT:ScanActiveTotems()
